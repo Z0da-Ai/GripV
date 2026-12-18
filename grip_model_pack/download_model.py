@@ -24,8 +24,8 @@ PRESETS = {
         "size_mb": 586,
     },
     "qwen3-1.7b-int4": {
-        "url": "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3_1.7B_int4.litertlm",
-        "name": "Qwen3_1.7B_int4.litertlm",
+        "url": "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+        "name": "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
         "size_mb": 932,
     },
 }
