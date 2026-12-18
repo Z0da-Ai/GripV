@@ -1,0 +1,8 @@
+{$GRIP_AI_DOMAIN} {
+    @unauthorized {
+        not header Authorization "Bearer {$GRIP_AI_TOKEN}"
+    }
+    respond @unauthorized "Unauthorized" 401
+
+    reverse_proxy ollama:11434
+}

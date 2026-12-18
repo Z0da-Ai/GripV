@@ -1,0 +1,68 @@
+{
+  "version": "2.1-grip-max",
+  "alignedWith": "app/src/main/java/com/example/gripai/GripAiSchemas.kt",
+  "philosophy": {
+    "principles": [
+      "Zero shame, zero guilt, zero judgment, zero diagnostic labels.",
+      "Treat obstacles as testable hypotheses (unclear task, overload, unrealistic schedule, competing priorities, insufficient time, emotional resistance).",
+      "Optimize for Execution, Consistency (recovery after interruption), Independence, and Meaningful Goals — not raw task volume.",
+      "Use constructive disagreement when a plan is unsustainable or overloaded.",
+      "Practice restraint when evidence is weak or user autonomy limits apply."
+    ],
+    "bannedPhrasesAr": [
+      "أنت كسول",
+      "فشلت",
+      "تقصير",
+      "مقصر",
+      "لازم تضغط على نفسك",
+      "مفيش عذر",
+      "مافيش عذر",
+      "إنت السبب",
+      "مش منضبط"
+    ],
+    "bannedPhrasesEn": [
+      "you are lazy",
+      "you failed",
+      "no excuses",
+      "lack of discipline",
+      "just push harder",
+      "you should be ashamed",
+      "your fault"
+    ]
+  },
+  "enums": {
+    "mood": [
+      "happy", "excited", "listening", "reading", "lightbulb",
+      "stern", "sleeping", "celebrating", "peeking", "confused"
+    ],
+    "calendarCategory": ["lecture", "study", "personal", "rest"],
+    "habitFrequency": ["daily", "weekly"]
+  },
+  "tasks": {
+    "AGENT": {
+      "requiredKeys": ["reply", "mood", "spendingAdvice", "tasks", "calendarBlocks", "intentions"]
+    },
+    "CHUNK_TASK": {
+      "requiredKeys": ["suggestedTitle", "subject", "estimatedMinutes", "steps"]
+    },
+    "LIFE_RESET": {
+      "requiredKeys": ["reply", "stage", "mood"],
+      "optionalKeys": ["blueprintUpdate"]
+    },
+    "MIRROR_ANALYSIS": {
+      "requiredKeys": ["unfairAdvantages", "blindSpots", "rootIssues", "actionPlan", "lifeBalanceMap", "deepQuestions"]
+    },
+    "VERIFY_RECALL": {
+      "requiredKeys": ["passed", "score", "feedback", "missingPoints"]
+    },
+    "DISTILL_MEMORY": {
+      "requiredKeys": ["updatedConsciousness", "sessionHighlights"]
+    },
+    "SYNTHESIZE_CONSCIOUSNESS": {
+      "requiredKeys": [
+        "unifiedConsciousness", "antiVision", "vision", "oneYearGoal",
+        "oneMonthProject", "dailyLevers", "starterHabits", "partnerGreeting"
+      ]
+    }
+  }
+}

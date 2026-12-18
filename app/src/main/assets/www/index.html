@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ar" dir="rtl" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Grip &amp; Gripo (جريبو) — ADHD AI Companion</title>
+    <meta
+      name="description"
+      content="Gripo (جريبو) — Your voice-first Egyptian Arabic & English ADHD companion for study schedules, progressive friction pop-ups, weekly EGP budgets, intentions, and Bionic Reading."
+    />
+    <meta property="og:title" content="Grip &amp; Gripo (جريبو) — ADHD AI Companion" />
+    <meta
+      property="og:description"
+      content="Gripo (جريبو) — Your voice-first Egyptian Arabic & English ADHD companion for study schedules, progressive friction pop-ups, weekly EGP budgets, intentions, and Bionic Reading."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0B0B10" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Grip" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+      <style>html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent}</style>
+    <script>
+      (function () {
+        if (typeof window === 'undefined' || !window.GripAndroidBridge) return;
+        document.documentElement.classList.add('android-webview-root');
+
+        var pending = new Map();
+        var seq = 0;
+
+        window.__gripResolveNative = function (reqId, ok, status, payloadStr) {
+          var entry = pending.get(reqId);
+          if (!entry) return;
+          pending.delete(reqId);
+          if (ok) {
+            entry.resolve({ status: status, body: payloadStr });
+          } else {
+            entry.reject(new Error(payloadStr || 'Native bridge error'));
+          }
+        };
+
+        window.__gripNativeInvoke = function (method, payloadObj) {
+          return new Promise(function (resolve, reject) {
+            var reqId = 'req_' + (++seq) + '_' + Date.now();
+            pending.set(reqId, { resolve: resolve, reject: reject });
+            try {
+              window.GripAndroidBridge.invoke(reqId, method, JSON.stringify(payloadObj || {}));
+            } catch (err) {
+              pending.delete(reqId);
+              reject(err);
+            }
+          });
+        };
+
+        window.__gripApplyInsets = function (topPx, bottomPx) {
+          document.documentElement.style.setProperty('--android-safe-top', (topPx || 0) + 'px');
+          document.documentElement.style.setProperty('--android-safe-bottom', (bottomPx || 0) + 'px');
+        };
+
+        var origFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+          var urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : String(input));
+          var path = urlStr;
+          try {
+            if (urlStr.startsWith('http://') || urlStr.startsWith('https://')) {
+              var parsed = new URL(urlStr);
+              if (parsed.origin === window.location.origin) {
+                path = parsed.pathname + parsed.search;
+              }
+            }
+          } catch (_) {}
+
+          if (path.startsWith('/api/')) {
+            var method = (init && init.method) ? String(init.method).toUpperCase() : 'GET';
+            var bodyStr = (init && typeof init.body === 'string') ? init.body : '';
+            return window.__gripNativeInvoke('api_request', {
+              path: path,
+              method: method,
+              body: bodyStr
+            }).then(function (res) {
+              return new Response(res.body || '{}', {
+                status: res.status || 200,
+                headers: { 'Content-Type': 'application/json' }
+              });
+            });
+          }
+          return origFetch(input, init);
+        };
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-2DttZ6e-.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-CRPlNszT.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-icons-DWsG-cvO.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-react-KnTMoyTq.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-motion-BnCE-cG_.js">
+    <link rel="modulepreload" crossorigin href="/assets/grip-4PmjMPwi.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-firebase-CByxgXN7.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-C4ScrQcg.css">
+  <link rel="manifest" href="/manifest.webmanifest"></head>
+  <body class="bg-[#0B0B10] text-slate-100 antialiased selection:bg-[#6D28D9]/40 selection:text-[#C4B5FD]">
+    <div id="root"></div>
+  </body>
+</html>

@@ -1,0 +1,236 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything unless explicitly authorized below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Helpers (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.email is string && data.email.size() >= 1 && data.email.size() <= 254 &&
+             (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000)) &&
+             data.preferredCurrency is string && data.preferredCurrency.size() >= 1 && data.preferredCurrency.size() <= 8 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+             data.lang in ['ar', 'en'] &&
+             data.theme in ['dark', 'light'] &&
+             data.bionicReading is bool &&
+             data.focusSpanMin is int && data.focusSpanMin >= 5 && data.focusSpanMin <= 120 &&
+             data.dailyFocusGoalMin is int && data.dailyFocusGoalMin >= 15 && data.dailyFocusGoalMin <= 720 &&
+             data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 8 &&
+             data.budgetTotal is number && data.budgetTotal >= 0 && data.budgetTotal <= 100000000 &&
+             data.budgetPeriodDays is int && data.budgetPeriodDays >= 1 && data.budgetPeriodDays <= 365 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWorkspaceSnapshot(data, userId) {
+      return data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+             data.tasks is list && data.tasks.size() <= 100 &&
+             data.blocks is list && data.blocks.size() <= 100 &&
+             data.budget is map &&
+             data.ledger is list && data.ledger.size() <= 200 &&
+             data.intentions is list && data.intentions.size() <= 100 &&
+             data.wins is list && data.wins.size() <= 100 &&
+             data.dailyFocusLog is map &&
+             data.blueprint is map &&
+             data.memoryText is string && data.memoryText.size() <= 16000 &&
+             data.habits is list && data.habits.size() <= 40 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidIntelligenceProfile(data, userId) {
+      return data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+             data.autonomyLevel in ['observe_only', 'propose_first', 'preauthorized_minor'] &&
+             data.allowScheduleAutoApply is bool &&
+             data.allowBudgetAlerts is bool &&
+             data.researchConsent is bool &&
+             data.pseudonymousResearchId is string && data.pseudonymousResearchId.size() >= 8 && data.pseudonymousResearchId.size() <= 128 &&
+             data.effectiveStrategies is list && data.effectiveStrategies.size() <= 30 &&
+             (data.effectiveStrategies.size() == 0 || data.effectiveStrategies[0] is string) &&
+             data.avoidStrategies is list && data.avoidStrategies.size() <= 30 &&
+             (data.avoidStrategies.size() == 0 || data.avoidStrategies[0] is string) &&
+             (!('providerMode' in data) || data.providerMode in ['self_hosted_only', 'self_hosted_preferred', 'local_behavioral_only', 'gemini_default']) &&
+             (!('customModelEndpoint' in data) || (data.customModelEndpoint is string && data.customModelEndpoint.size() <= 512)) &&
+             (!('customModelName' in data) || (data.customModelName is string && data.customModelName.size() <= 128)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInterventionRecord(data, userId) {
+      return data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+             data.domain in ['execution', 'time', 'finance', 'consistency'] &&
+             data.obstacleHypothesis is string && data.obstacleHypothesis.size() >= 1 && data.obstacleHypothesis.size() <= 300 &&
+             data.uncertainty is number && data.uncertainty >= 0.0 && data.uncertainty <= 1.0 &&
+             data.strategySelected is string && data.strategySelected.size() >= 1 && data.strategySelected.size() <= 120 &&
+             data.actionTier in ['observation', 'recommendation', 'proposed_change', 'prepared_action', 'executed_action', 'restraint'] &&
+             data.outcomeStatus in ['pending', 'effective', 'mixed', 'ineffective', 'declined'] &&
+             data.executionSucceeded is bool &&
+             data.effortReduced is bool &&
+             data.sustainable is bool &&
+             data.independenceDelta is int && data.independenceDelta >= -2 && data.independenceDelta <= 2 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidResearchObservation(data) {
+      return data.authorUid is string && data.authorUid == request.auth.uid &&
+             data.pseudonymousId is string && data.pseudonymousId.size() >= 8 && data.pseudonymousId.size() <= 128 &&
+             data.domain in ['execution', 'time', 'finance', 'consistency'] &&
+             data.obstacleCategory is string && data.obstacleCategory.size() >= 1 && data.obstacleCategory.size() <= 80 &&
+             data.strategyCategory is string && data.strategyCategory.size() >= 1 && data.strategyCategory.size() <= 80 &&
+             data.uncertaintyBucket in ['low', 'medium', 'high'] &&
+             data.outcomeCategory in ['effective', 'mixed', 'ineffective', 'declined'] &&
+             data.effortDelta is int && data.effortDelta >= -2 && data.effortDelta <= 2 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profile (PII isolated strictly to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'email', 'preferredCurrency', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'preferredCurrency', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferredCurrency', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. User Preferences (/users/{userId}/preferences/main)
+      match /preferences/{docId} {
+        allow get: if isOwner(userId) && docId == 'main';
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         docId == 'main' &&
+                         incoming().keys().hasAll(['uid', 'lang', 'theme', 'bionicReading', 'focusSpanMin', 'dailyFocusGoalMin', 'currency', 'budgetTotal', 'budgetPeriodDays', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'lang', 'theme', 'bionicReading', 'focusSpanMin', 'dailyFocusGoalMin', 'currency', 'budgetTotal', 'budgetPeriodDays', 'updatedAt']) &&
+                         isValidUserPreferences(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         docId == 'main' &&
+                         isValidUserPreferences(incoming(), userId) &&
+                         incoming().uid == existing().uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['lang', 'theme', 'bionicReading', 'focusSpanMin', 'dailyFocusGoalMin', 'currency', 'budgetTotal', 'budgetPeriodDays', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && docId == 'main';
+      }
+
+      // 3. User Workspace Snapshot (/users/{userId}/workspace/main)
+      match /workspace/{docId} {
+        allow get: if isOwner(userId) && docId == 'main';
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         docId == 'main' &&
+                         incoming().keys().hasAll(['uid', 'tasks', 'blocks', 'budget', 'ledger', 'intentions', 'wins', 'dailyFocusLog', 'blueprint', 'memoryText', 'habits', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'tasks', 'blocks', 'budget', 'ledger', 'intentions', 'wins', 'dailyFocusLog', 'blueprint', 'memoryText', 'habits', 'updatedAt']) &&
+                         isValidWorkspaceSnapshot(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         docId == 'main' &&
+                         isValidWorkspaceSnapshot(incoming(), userId) &&
+                         incoming().uid == existing().uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['tasks', 'blocks', 'budget', 'ledger', 'intentions', 'wins', 'dailyFocusLog', 'blueprint', 'memoryText', 'habits', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && docId == 'main';
+      }
+
+      // 4. Individual Intelligence Profile & Permissions (/users/{userId}/intelligence/profile)
+      match /intelligence/{docId} {
+        allow get: if isOwner(userId) && docId == 'profile';
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         docId == 'profile' &&
+                         incoming().keys().hasAll(['uid', 'autonomyLevel', 'allowScheduleAutoApply', 'allowBudgetAlerts', 'researchConsent', 'pseudonymousResearchId', 'effectiveStrategies', 'avoidStrategies', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'autonomyLevel', 'allowScheduleAutoApply', 'allowBudgetAlerts', 'researchConsent', 'pseudonymousResearchId', 'effectiveStrategies', 'avoidStrategies', 'providerMode', 'customModelEndpoint', 'customModelName', 'updatedAt']) &&
+                         isValidIntelligenceProfile(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         docId == 'profile' &&
+                         isValidIntelligenceProfile(incoming(), userId) &&
+                         incoming().uid == existing().uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['autonomyLevel', 'allowScheduleAutoApply', 'allowBudgetAlerts', 'researchConsent', 'pseudonymousResearchId', 'effectiveStrategies', 'avoidStrategies', 'providerMode', 'customModelEndpoint', 'customModelName', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && docId == 'profile';
+      }
+
+      // 5. Adaptive Intervention History & Outcome Evaluation (/users/{userId}/interventions/{interventionId})
+      match /interventions/{interventionId} {
+        allow get: if isOwner(userId) && isValidId(interventionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(interventionId) &&
+                         incoming().keys().hasAll(['uid', 'domain', 'obstacleHypothesis', 'uncertainty', 'strategySelected', 'actionTier', 'outcomeStatus', 'executionSucceeded', 'effortReduced', 'sustainable', 'independenceDelta', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'domain', 'obstacleHypothesis', 'uncertainty', 'strategySelected', 'actionTier', 'outcomeStatus', 'executionSucceeded', 'effortReduced', 'sustainable', 'independenceDelta', 'createdAt', 'updatedAt']) &&
+                         isValidInterventionRecord(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(interventionId) &&
+                         isValidInterventionRecord(incoming(), userId) &&
+                         incoming().uid == existing().uid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['outcomeStatus', 'executionSucceeded', 'effortReduced', 'sustainable', 'independenceDelta', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(interventionId);
+      }
+    }
+
+    // 6. Opt-In Pseudonymous Research Observations (Level 1 Behavioral Intelligence, no PII)
+    match /researchObservations/{observationId} {
+      allow get: if isSignedIn() && isValidId(observationId) && existing().authorUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.authorUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(observationId) &&
+                       incoming().keys().hasAll(['authorUid', 'pseudonymousId', 'domain', 'obstacleCategory', 'strategyCategory', 'uncertaintyBucket', 'outcomeCategory', 'effortDelta', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorUid', 'pseudonymousId', 'domain', 'obstacleCategory', 'strategyCategory', 'uncertaintyBucket', 'outcomeCategory', 'effortDelta', 'createdAt']) &&
+                       isValidResearchObservation(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(observationId) && existing().authorUid == request.auth.uid;
+    }
+  }
+}

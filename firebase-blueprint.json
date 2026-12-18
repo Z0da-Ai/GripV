@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated GRIP user profile stored at /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching path userId" },
+        "displayName": { "type": "string", "description": "User display name (max 120 chars)" },
+        "email": { "type": "string", "description": "Verified account email (max 254 chars)" },
+        "photoURL": { "type": "string", "description": "Optional profile avatar URL (max 1000 chars)" },
+        "preferredCurrency": { "type": "string", "description": "ISO or PTS currency code (max 8 chars)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()" }
+      },
+      "required": ["uid", "displayName", "email", "preferredCurrency", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "GRIP user preferences synced at /users/{userId}/preferences/main.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "lang": { "type": "string", "enum": ["ar", "en"] },
+        "theme": { "type": "string", "enum": ["dark", "light"] },
+        "bionicReading": { "type": "boolean" },
+        "focusSpanMin": { "type": "integer" },
+        "dailyFocusGoalMin": { "type": "integer" },
+        "currency": { "type": "string" },
+        "budgetTotal": { "type": "number" },
+        "budgetPeriodDays": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lang", "theme", "bionicReading", "focusSpanMin", "dailyFocusGoalMin", "currency", "budgetTotal", "budgetPeriodDays", "updatedAt"]
+    },
+    "WorkspaceSnapshot": {
+      "title": "WorkspaceSnapshot",
+      "description": "Bidirectional offline-first GRIP workspace snapshot at /users/{userId}/workspace/main.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "tasks": { "type": "array" },
+        "blocks": { "type": "array" },
+        "budget": { "type": "object" },
+        "ledger": { "type": "array" },
+        "intentions": { "type": "array" },
+        "wins": { "type": "array" },
+        "dailyFocusLog": { "type": "object" },
+        "blueprint": { "type": "object" },
+        "memoryText": { "type": "string" },
+        "habits": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tasks", "blocks", "budget", "ledger", "intentions", "wins", "dailyFocusLog", "blueprint", "memoryText", "habits", "updatedAt"]
+    },
+    "IntelligenceProfile": {
+      "title": "IntelligenceProfile",
+      "description": "Level 2 Individual Intelligence profile, autonomy permissions, and privacy consent at /users/{userId}/intelligence/profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "autonomyLevel": { "type": "string", "enum": ["observe_only", "propose_first", "preauthorized_minor"] },
+        "allowScheduleAutoApply": { "type": "boolean" },
+        "allowBudgetAlerts": { "type": "boolean" },
+        "researchConsent": { "type": "boolean" },
+        "pseudonymousResearchId": { "type": "string" },
+        "effectiveStrategies": { "type": "array" },
+        "avoidStrategies": { "type": "array" },
+        "providerMode": { "type": "string", "enum": ["self_hosted_only", "self_hosted_preferred", "local_behavioral_only", "gemini_default"] },
+        "customModelEndpoint": { "type": "string" },
+        "customModelName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "autonomyLevel", "allowScheduleAutoApply", "allowBudgetAlerts", "researchConsent", "pseudonymousResearchId", "effectiveStrategies", "avoidStrategies", "updatedAt"]
+    },
+    "InterventionRecord": {
+      "title": "InterventionRecord",
+      "description": "Adaptive Intervention Engine history and outcome evaluation at /users/{userId}/interventions/{interventionId}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "domain": { "type": "string", "enum": ["execution", "time", "finance", "consistency"] },
+        "obstacleHypothesis": { "type": "string" },
+        "uncertainty": { "type": "number" },
+        "strategySelected": { "type": "string" },
+        "actionTier": { "type": "string", "enum": ["observation", "recommendation", "proposed_change", "prepared_action", "executed_action", "restraint"] },
+        "outcomeStatus": { "type": "string", "enum": ["pending", "effective", "mixed", "ineffective", "declined"] },
+        "executionSucceeded": { "type": "boolean" },
+        "effortReduced": { "type": "boolean" },
+        "sustainable": { "type": "boolean" },
+        "independenceDelta": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "domain", "obstacleHypothesis", "uncertainty", "strategySelected", "actionTier", "outcomeStatus", "executionSucceeded", "effortReduced", "sustainable", "independenceDelta", "createdAt", "updatedAt"]
+    },
+    "ResearchObservation": {
+      "title": "ResearchObservation",
+      "description": "Opt-in, privacy-minimized pseudonymous behavioral record without PII or task content at /researchObservations/{observationId}.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "pseudonymousId": { "type": "string" },
+        "domain": { "type": "string", "enum": ["execution", "time", "finance", "consistency"] },
+        "obstacleCategory": { "type": "string" },
+        "strategyCategory": { "type": "string" },
+        "uncertaintyBucket": { "type": "string", "enum": ["low", "medium", "high"] },
+        "outcomeCategory": { "type": "string", "enum": ["effective", "mixed", "ineffective", "declined"] },
+        "effortDelta": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "pseudonymousId", "domain", "obstacleCategory", "strategyCategory", "uncertaintyBucket", "outcomeCategory", "effortDelta", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile document"
+    },
+    "/users/{userId}/preferences/{docId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user preferences document (main)"
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSnapshot" },
+      "description": "Per-user offline-first workspace snapshot (main)"
+    },
+    "/users/{userId}/intelligence/{docId}": {
+      "schema": { "$ref": "#/entities/IntelligenceProfile" },
+      "description": "Per-user Individual Intelligence profile and autonomy permissions (profile)"
+    },
+    "/users/{userId}/interventions/{interventionId}": {
+      "schema": { "$ref": "#/entities/InterventionRecord" },
+      "description": "Per-user Adaptive Intervention history and outcome evaluations"
+    },
+    "/researchObservations/{observationId}": {
+      "schema": { "$ref": "#/entities/ResearchObservation" },
+      "description": "Opt-in pseudonymous behavioral research observations (no PII or raw task text)"
+    }
+  }
+}

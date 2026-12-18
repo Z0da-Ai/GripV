@@ -1,0 +1,41 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: grip-ai-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_models:/root/.ollama
+      - ./Modelfile.grip:/workspace/Modelfile.grip:ro
+    environment:
+      - OLLAMA_KEEP_ALIVE=30m
+      - OLLAMA_NUM_PARALLEL=2
+    # Uncomment the deploy section below when running on an NVIDIA GPU server
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: grip-ai-gateway
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - GRIP_AI_DOMAIN=${GRIP_AI_DOMAIN}
+      - GRIP_AI_TOKEN=${GRIP_AI_TOKEN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - ollama
+
+volumes:
+  ollama_models:
+  caddy_data:
+  caddy_config:
