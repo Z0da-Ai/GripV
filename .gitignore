@@ -18,4 +18,5 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
-
+grip_model_pack/src/main/assets/models/*.litertlm
+grip_model_pack/src/main/assets/models/*.part

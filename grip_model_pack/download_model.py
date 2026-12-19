@@ -1,93 +1,110 @@
 #!/usr/bin/env python3
-"""Download an on-device LLM model into the grip_model_pack folder.
-
-Usage:
-    python download_model.py qwen3-0.6b
-    python download_model.py qwen3-1.7b-int4
-    python download_model.py --url https://example.com/my-model.litertlm
-    python download_model.py --url https://... --name my-model.litertlm
-
-The file is saved directly inside this folder (grip_model_pack/), which is
-the Play Asset Delivery module shipped with the GripV Android app.
 """
+Downloads a `.litertlm` model into `grip_model_pack/src/main/assets/models/`
+so it ships inside Grip MAX via Google Play Asset Delivery (`install-time`).
 
+Stdlib-only (works on Windows, macOS, Linux, and GitHub Actions).
+Never commits the binary to Git (ignored by .gitignore to avoid GitHub's 100 MB file limit).
+"""
 import argparse
 import os
 import sys
 import urllib.request
-import urllib.parse
+from pathlib import Path
 
-PRESETS = {
+MODELS = {
     "qwen3-0.6b": {
+        "file_name": "grip_model.litertlm",
         "url": "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
-        "name": "Qwen3-0.6B.litertlm",
-        "size_mb": 586,
+        "min_bytes": 400_000_000,
+        "approx_mb": 586,
+        "note": "Apache-2.0, ~586 MB, compatible with LiteRT-LM 0.18.0 (CPU/GPU) and Play install-time (<=1.5 GB).",
     },
     "qwen3-1.7b-int4": {
+        "file_name": "grip_model.litertlm",
         "url": "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
-        "name": "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
-        "size_mb": 932,
+        "min_bytes": 700_000_000,
+        "approx_mb": 932,
+        "note": "Apache-2.0, ~932 MB INT4, fits Play install-time (<=1.5 GB). Best paired with LiteRT-LM >=0.19.0 for GPU composite ops.",
     },
 }
 
 
-def progress(block_num, block_size, total_size):
-    downloaded = block_num * block_size
-    if total_size > 0:
-        pct = min(100.0, downloaded * 100.0 / total_size)
-        mb = downloaded / (1024 * 1024)
-        total_mb = total_size / (1024 * 1024)
-        sys.stdout.write(f"\r  {mb:8.1f} / {total_mb:8.1f} MB  ({pct:5.1f}%)")
-    else:
-        mb = downloaded / (1024 * 1024)
-        sys.stdout.write(f"\r  {mb:8.1f} MB downloaded")
-    sys.stdout.flush()
+def download_file(url: str, dest_file: Path, min_bytes: int, token: str | None) -> None:
+    dest_file.parent.mkdir(parents=True, exist_ok=True)
+    part_file = dest_file.with_suffix(dest_file.suffix + ".part")
 
+    headers = {"User-Agent": "GripMaxModelFetcher/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
 
-def download(url, dest):
-    print(f"Downloading: {url}")
-    print(f"Saving to:   {dest}")
-    urllib.request.urlretrieve(url, dest, reporthook=progress)
-    print()  # newline after progress
-    size = os.path.getsize(dest)
-    print(f"Done. Size: {size / (1024*1024):.1f} MB")
+    req = urllib.request.Request(url, headers=headers)
+    print(f"Downloading:\n  URL:  {url}\n  Dest: {dest_file}")
+
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if "text/html" in ctype:
+            raise RuntimeError("Server returned HTML instead of a .litertlm binary (check gated token or URL).")
+        total = int(resp.headers.get("Content-Length") or 0)
+        downloaded = 0
+        last_pct = -1
+
+        with part_file.open("wb") as out:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                downloaded += len(chunk)
+                if total > 0:
+                    pct = int((downloaded * 100) / total)
+                    if pct != last_pct and pct % 5 == 0:
+                        last_pct = pct
+                        print(f"  Progress: {pct}% ({downloaded // (1024*1024)} / {total // (1024*1024)} MB)", flush=True)
+
+    size = part_file.stat().st_size
+    if total > 0 and size != total:
+        part_file.unlink(missing_ok=True)
+        raise RuntimeError(f"Incomplete download: got {size} bytes, expected {total} bytes.")
+    if size < min_bytes:
+        part_file.unlink(missing_ok=True)
+        raise RuntimeError(f"Downloaded file too small ({size} bytes < expected minimum {min_bytes} bytes).")
+
+    part_file.replace(dest_file)
+    print(f"Done! Saved {dest_file} ({size // (1024*1024)} MB).")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Download a model into grip_model_pack/")
-    parser.add_argument("preset", nargs="?", choices=list(PRESETS.keys()),
-                        help="Preset model name")
-    parser.add_argument("--url", help="Custom HTTPS URL to download")
-    parser.add_argument("--name", help="Output file name (for --url)")
-    parser.add_argument("--out-dir", default=None,
-                        help="Output directory (default: this script's folder)")
+    parser = argparse.ArgumentParser(description="Fetch a .litertlm model into grip_model_pack.")
+    parser.add_argument(
+        "--model",
+        default="qwen3-0.6b",
+        choices=list(MODELS.keys()),
+        help="Preset Apache-2.0 model to fetch (default: qwen3-0.6b).",
+    )
+    parser.add_argument(
+        "--url",
+        default="",
+        help="Optional custom HTTPS URL to your fine-tuned .litertlm file (overrides --model).",
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=str(Path(__file__).resolve().parent / "src" / "main" / "assets" / "models"),
+        help="Target directory inside grip_model_pack.",
+    )
     args = parser.parse_args()
 
-    out_dir = args.out_dir or os.path.dirname(os.path.abspath(__file__))
-    os.makedirs(out_dir, exist_ok=True)
-
+    token = os.environ.get("HF_TOKEN") or None
     if args.url:
         if not args.url.startswith("https://"):
-            print("Error: only https:// URLs are allowed.", file=sys.stderr)
-            sys.exit(1)
-        if args.name:
-            name = args.name
-        else:
-            name = os.path.basename(urllib.parse.urlparse(args.url).path) or "model.litertlm"
-        dest = os.path.join(out_dir, name)
-        download(args.url, dest)
-        return
-
-    if not args.preset:
-        parser.print_help()
-        print("\nAvailable presets:")
-        for k, v in PRESETS.items():
-            print(f"  {k:20s} ~{v['size_mb']} MB")
-        sys.exit(1)
-
-    preset = PRESETS[args.preset]
-    dest = os.path.join(out_dir, preset["name"])
-    download(preset["url"], dest)
+            sys.exit("Error: --url must start with https://")
+        dest = Path(args.output_dir) / "grip_model.litertlm"
+        download_file(args.url, dest, min_bytes=50_000_000, token=token)
+    else:
+        spec = MODELS[args.model]
+        print(spec["note"])
+        dest = Path(args.output_dir) / spec["file_name"]
+        download_file(spec["url"], dest, min_bytes=spec["min_bytes"], token=token)
 
 
 if __name__ == "__main__":
