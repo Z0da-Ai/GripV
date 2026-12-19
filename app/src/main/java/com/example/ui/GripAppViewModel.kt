@@ -390,8 +390,8 @@ class GripAppViewModel(
     }
 
     override fun onCleared() {
-        // OnDeviceModelManager manages its own executor scope — never launch cleanup on viewModelScope here.
-        onDeviceModelManager?.shutdown()
+        // OnDeviceModelManager is process-wide and owns its executor scope.
+        // Do not shut it down here so model downloads keep running when the UI closes.
         super.onCleared()
     }
 }
