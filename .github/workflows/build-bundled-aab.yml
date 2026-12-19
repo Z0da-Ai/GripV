@@ -67,9 +67,30 @@ jobs:
       - name: Build Android App Bundle (debug-signed with AI included)
         run: ./gradlew :app:bundleDebug --no-daemon
 
+      - name: Create installable universal APK
+        run: |
+          curl -fsSL https://repo1.maven.org/maven2/com/android/tools/build/bundletool/1.18.2/bundletool-1.18.2.jar -o bundletool.jar
+          java -jar bundletool.jar build-apks \
+            --bundle app/build/outputs/bundle/debug/app-debug.aab \
+            --output grip-max-universal.apks \
+            --mode=universal \
+            --ks=debug.keystore \
+            --ks-pass=pass:android \
+            --ks-key-alias=androiddebugkey \
+            --key-pass=pass:android
+          unzip -p grip-max-universal.apks universal.apk > Grip-MAX-debug.apk
+          ls -lh app/build/outputs/bundle/debug/*.aab Grip-MAX-debug.apk
+
       - name: Upload bundled AAB artifact
         uses: actions/upload-artifact@v4
         with:
           name: grip-max-ai-included-aab
           path: app/build/outputs/bundle/debug/*.aab
+          retention-days: 7
+
+      - name: Upload installable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: grip-max-ai-included-apk
+          path: Grip-MAX-debug.apk
           retention-days: 7
