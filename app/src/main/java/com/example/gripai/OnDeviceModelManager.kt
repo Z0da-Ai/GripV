@@ -98,6 +98,7 @@ object OnDeviceModelCatalog {
 
     val ALL: List<OnDeviceModelSpec> = listOf(QWEN3_0_6B, QWEN3_1_7B, GEMMA_4_E2B)
 
+
     fun byId(id: String): OnDeviceModelSpec = ALL.firstOrNull { it.id == id } ?: QWEN3_1_7B
 }
 
@@ -112,7 +113,7 @@ object OnDeviceModelCatalog {
  * - Falls back automatically from `Backend.GPU()` to `Backend.CPU()` if OpenCL/GPU isn't available.
  * - Safe single-close semantics guarded by a mutex + busy drain.
  */
-class OnDeviceModelManager(context: Context) {
+class OnDeviceModelManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -678,6 +679,19 @@ class OnDeviceModelManager(context: Context) {
     }
 
     companion object {
+        @Volatile
+        private var instance: OnDeviceModelManager? = null
+
+        /**
+         * Returns the single process-wide manager so downloads and the loaded engine
+         * survive when the UI (Activity/ViewModel) is closed.
+         */
+        fun getInstance(context: Context): OnDeviceModelManager {
+            return instance ?: synchronized(this) {
+                instance ?: OnDeviceModelManager(context.applicationContext).also { instance = it }
+            }
+        }
+
         private const val PREFS_NAME = "grip_on_device_model_prefs"
         private const val BUNDLED_MODELS_ASSET_DIR = "models"
         private const val KEY_SELECTED_MODEL_ID = "selected_model_id"
