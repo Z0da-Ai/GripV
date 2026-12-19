@@ -340,6 +340,7 @@ class OnDeviceModelManager(context: Context) {
         val targetFile = File(modelsDir, spec.fileName)
         val partFile = File(modelsDir, "${spec.fileName}.part")
 
+        runCatching { ModelDownloadService.start(appContext) }
         downloadJob = ioScope.launch {
             _state.update {
                 it.copy(status = OnDeviceModelStatus.Downloading(0, 0L, spec.approxSizeMb))
@@ -382,6 +383,9 @@ class OnDeviceModelManager(context: Context) {
                                                 totalMb = totalMb
                                             )
                                         )
+                                    }
+                                    runCatching {
+                                        ModelDownloadService.updateProgress(appContext, pct, spec.displayLabel)
                                     }
                                 }
                             }
@@ -430,6 +434,8 @@ class OnDeviceModelManager(context: Context) {
                 _state.update {
                     it.copy(status = OnDeviceModelStatus.Error(e.localizedMessage ?: "تعذر تحميل النموذج"))
                 }
+            } finally {
+                runCatching { ModelDownloadService.stop(appContext) }
             }
         }
     }
@@ -437,6 +443,7 @@ class OnDeviceModelManager(context: Context) {
     fun cancelDownload() {
         downloadJob?.cancel()
         downloadJob = null
+        runCatching { ModelDownloadService.stop(appContext) }
     }
 
     fun importLocalModel(uri: Uri) {
@@ -641,7 +648,7 @@ class OnDeviceModelManager(context: Context) {
             try {
                 convToClose.close()
             } catch (e: Exception) {
-                Log.w(TAG, "Error closing LiteRT-LM conversation", e)
+                Log.w(TAG, "Conversation close error", e)
             }
         }
 
