@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import com.example.MainActivity
 import com.example.R
 
@@ -20,6 +21,8 @@ import com.example.R
  */
 class ModelDownloadService : Service() {
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -28,6 +31,7 @@ class ModelDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        acquireWakeLock()
         val notification = buildModelDownloadNotification(
             context = this,
             text = "جاري تحميل النموذج...",
@@ -45,9 +49,42 @@ class ModelDownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Android 15+ (targetSdk 35+): a dataSync foreground service can run for a total of
+     * 6 hours in 24 hours. When the limit is reached the system calls this method and the
+     * service must stop within a few seconds, otherwise the app crashes.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        runCatching { OnDeviceModelManager.getInstance(applicationContext).cancelDownload() }
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTimeout(startId, fgsType)
+    }
+
     override fun onDestroy() {
+        releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        wakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "GripAI:ModelDownload"
+        ).apply {
+            setReferenceCounted(false)
+            // Safety timeout: matches the Android 15+ dataSync foreground service limit.
+            acquire(6L * 60L * 60L * 1000L)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        wakeLock = null
+        if (lock.isHeld) runCatching { lock.release() }
     }
 
     companion object {
