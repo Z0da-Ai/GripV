@@ -2,6 +2,7 @@ package com.example.gripai
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
@@ -350,6 +351,25 @@ class OnDeviceModelManager private constructor(context: Context) {
         val spec = OnDeviceModelCatalog.byId(_state.value.selectedModelId)
         val targetFile = File(modelsDir, spec.fileName)
         val partFile = File(modelsDir, "${spec.fileName}.part")
+
+        // Check that enough free storage is available before starting the download.
+        val existingBytes = if (partFile.exists()) partFile.length() else 0L
+        val totalNeededBytes = (spec.approxSizeMb * 1024L * 1024L) - existingBytes
+        if (totalNeededBytes > 0L) {
+            val availableBytes = runCatching { StatFs(modelsDir.absolutePath).availableBytes }.getOrDefault(0L)
+            if (availableBytes < totalNeededBytes) {
+                val neededMb = (totalNeededBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                val availableMb = availableBytes / (1024L * 1024L)
+                _state.update {
+                    it.copy(
+                        status = OnDeviceModelStatus.Error(
+                            "مساحة التخزين غير كافية: مطلوب ${neededMb} ميغابايت، متوفر ${availableMb} ميغابايت"
+                        )
+                    )
+                }
+                return
+            }
+        }
 
         runCatching { ModelDownloadService.start(appContext) }
         downloadJob = ioScope.launch {
