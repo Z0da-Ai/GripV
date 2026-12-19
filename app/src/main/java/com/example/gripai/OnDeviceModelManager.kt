@@ -17,7 +17,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,10 +29,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -68,6 +73,9 @@ data class OnDeviceModelState(
     val isDownloading: Boolean get() = status is OnDeviceModelStatus.Downloading || status is OnDeviceModelStatus.Importing
 }
 
+/** Download error that should not be retried (bad URL, missing license acceptance, HTML page). */
+private class FatalDownloadException(message: String) : IOException(message)
+
 object OnDeviceModelCatalog {
     val QWEN3_0_6B = OnDeviceModelSpec(
         id = "qwen3_0_6b",
@@ -97,7 +105,6 @@ object OnDeviceModelCatalog {
     )
 
     val ALL: List<OnDeviceModelSpec> = listOf(QWEN3_0_6B, QWEN3_1_7B, GEMMA_4_E2B)
-
 
     fun byId(id: String): OnDeviceModelSpec = ALL.firstOrNull { it.id == id } ?: QWEN3_1_7B
 }
@@ -148,6 +155,9 @@ class OnDeviceModelManager private constructor(context: Context) {
 
     @Volatile
     private var downloadJob: Job? = null
+
+    @Volatile
+    private var activeCall: Call? = null
 
     private val _state = MutableStateFlow(buildInitialState())
     val state: StateFlow<OnDeviceModelState> = _state.asStateFlow()
@@ -343,63 +353,40 @@ class OnDeviceModelManager private constructor(context: Context) {
 
         runCatching { ModelDownloadService.start(appContext) }
         downloadJob = ioScope.launch {
+            val existingBytes = if (partFile.exists()) partFile.length() else 0L
+            val estimateBytes = spec.approxSizeMb * 1024L * 1024L
+            val startPct = ((existingBytes * 100L) / estimateBytes).toInt().coerceIn(0, 100)
             _state.update {
-                it.copy(status = OnDeviceModelStatus.Downloading(0, 0L, spec.approxSizeMb))
+                it.copy(
+                    status = OnDeviceModelStatus.Downloading(
+                        progressPct = startPct,
+                        downloadedMb = existingBytes / (1024L * 1024L),
+                        totalMb = spec.approxSizeMb
+                    )
+                )
             }
             try {
-                val request = Request.Builder().url(spec.downloadUrl).get().build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        if (response.code == 401 || response.code == 403) {
-                            throw IllegalStateException("هذا النموذج يتطلب قبول شروط Hugging Face أولاً — اختر Qwen3 (تحميل مباشر) أو استورد ملف .litertlm محلياً")
-                        }
-                        throw IllegalStateException("فشل التحميل (HTTP ${response.code})")
+                var attempt = 0
+                while (true) {
+                    try {
+                        downloadToPartFile(spec, partFile)
+                        break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: FatalDownloadException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (!isActive) throw CancellationException("تم إلغاء التحميل")
+                        attempt++
+                        if (attempt > MAX_DOWNLOAD_RETRIES) throw e
+                        val waitMs = RETRY_BASE_DELAY_MS * attempt
+                        Log.w(TAG, "Download attempt $attempt failed for ${spec.id}; retrying in ${waitMs}ms", e)
+                        delay(waitMs)
                     }
-                    val contentType = response.header("Content-Type").orEmpty().lowercase()
-                    if ("text/html" in contentType) {
-                        throw IllegalStateException("الرابط أعاد صفحة ويب بدلاً من ملف النموذج")
-                    }
-                    val body = response.body ?: throw IllegalStateException("استجابة التحميل فارغة")
-                    val totalBytes = body.contentLength().takeIf { it > 0L } ?: (spec.approxSizeMb * 1024L * 1024L)
-                    val totalMb = (totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                }
 
-                    var downloaded = 0L
-                    var lastReportedPct = -1
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastReportedPct) {
-                                    lastReportedPct = pct
-                                    _state.update {
-                                        it.copy(
-                                            status = OnDeviceModelStatus.Downloading(
-                                                progressPct = pct,
-                                                downloadedMb = downloaded / (1024L * 1024L),
-                                                totalMb = totalMb
-                                            )
-                                        )
-                                    }
-                                    runCatching {
-                                        ModelDownloadService.updateProgress(appContext, pct, spec.displayLabel)
-                                    }
-                                }
-                            }
-                            output.flush()
-                        }
-                    }
-
-                    if (body.contentLength() > 0L && downloaded != body.contentLength()) {
-                        throw IllegalStateException("التحميل غير مكتمل — أعد المحاولة")
-                    }
-                    if (partFile.length() < spec.minValidBytes) {
-                        throw IllegalStateException("حجم الملف المحمّل أصغر من المتوقع")
-                    }
+                if (partFile.length() < spec.minValidBytes) {
+                    throw IllegalStateException("حجم الملف المحمّل أصغر من المتوقع")
                 }
 
                 if (targetFile.exists()) targetFile.delete()
@@ -422,7 +409,7 @@ class OnDeviceModelManager private constructor(context: Context) {
                 }
                 loadSelectedModel()
             } catch (e: CancellationException) {
-                partFile.delete()
+                // Keep the .part file so the next start resumes from where it stopped.
                 _state.update {
                     it.copy(
                         status = if (it.isInstalled) OnDeviceModelStatus.InstalledIdle else OnDeviceModelStatus.NotInstalled
@@ -430,7 +417,7 @@ class OnDeviceModelManager private constructor(context: Context) {
                 }
                 throw e
             } catch (e: Exception) {
-                partFile.delete()
+                // Keep the .part file so a later retry resumes instead of starting from zero.
                 Log.e(TAG, "Failed downloading on-device model ${spec.id}", e)
                 _state.update {
                     it.copy(status = OnDeviceModelStatus.Error(e.localizedMessage ?: "تعذر تحميل النموذج"))
@@ -441,8 +428,109 @@ class OnDeviceModelManager private constructor(context: Context) {
         }
     }
 
+    /**
+     * Downloads or resumes the model into [partFile]. When the .part file has data, a
+     * Range header is sent and the new bytes are appended. Network errors are thrown to
+     * the caller for retry; the partial file stays on disk for the next attempt.
+     */
+    private suspend fun downloadToPartFile(spec: OnDeviceModelSpec, partFile: File) {
+        var existingBytes = if (partFile.exists()) partFile.length() else 0L
+        val requestBuilder = Request.Builder().url(spec.downloadUrl).get()
+        if (existingBytes > 0L) {
+            requestBuilder.header("Range", "bytes=$existingBytes-")
+        }
+        val call = httpClient.newCall(requestBuilder.build())
+        activeCall = call
+        try {
+            call.execute().use { response ->
+                var append = false
+                when {
+                    response.code == 206 && existingBytes > 0L -> {
+                        append = true
+                    }
+                    response.code == 416 && existingBytes > 0L -> {
+                        val total = parseTotalFromContentRange(response.header("Content-Range"))
+                        if ((total != null && existingBytes >= total) || existingBytes >= spec.minValidBytes) {
+                            return
+                        }
+                        partFile.delete()
+                        throw IOException("نطاق الاستئناف غير صالح — سيبدأ التحميل من جديد")
+                    }
+                    response.isSuccessful -> {
+                        // Fresh download, or the server ignored Range and sent the full file (200).
+                        existingBytes = 0L
+                        append = false
+                    }
+                    else -> {
+                        if (response.code == 401 || response.code == 403) {
+                            throw FatalDownloadException("هذا النموذج يتطلب قبول شروط Hugging Face أولاً — اختر Qwen3 (تحميل مباشر) أو استورد ملف .litertlm محلياً")
+                        }
+                        throw FatalDownloadException("فشل التحميل (HTTP ${response.code})")
+                    }
+                }
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if ("text/html" in contentType) {
+                    throw FatalDownloadException("الرابط أعاد صفحة ويب بدلاً من ملف النموذج")
+                }
+                val body = response.body ?: throw IOException("استجابة التحميل فارغة")
+                val remainingBytes = body.contentLength()
+                val expectedTotal = if (append && remainingBytes > 0L) {
+                    existingBytes + remainingBytes
+                } else {
+                    remainingBytes.takeIf { it > 0L } ?: (spec.approxSizeMb * 1024L * 1024L)
+                }
+                val totalMb = (expectedTotal / (1024L * 1024L)).coerceAtLeast(1L)
+
+                var downloaded = existingBytes
+                var lastReportedPct = -1
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile, append).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            val pct = ((downloaded * 100L) / expectedTotal).toInt().coerceIn(0, 100)
+                            if (pct != lastReportedPct) {
+                                lastReportedPct = pct
+                                _state.update {
+                                    it.copy(
+                                        status = OnDeviceModelStatus.Downloading(
+                                            progressPct = pct,
+                                            downloadedMb = downloaded / (1024L * 1024L),
+                                            totalMb = totalMb
+                                        )
+                                    )
+                                }
+                                runCatching {
+                                    ModelDownloadService.updateProgress(appContext, pct, spec.displayLabel)
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (remainingBytes > 0L && downloaded != expectedTotal) {
+                    throw IOException("التحميل غير مكتمل — سيتم استئنافه")
+                }
+            }
+        } finally {
+            if (activeCall === call) activeCall = null
+        }
+    }
+
+    private fun parseTotalFromContentRange(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        return header.substringAfterLast('/', "").trim().toLongOrNull()
+    }
+
     fun cancelDownload() {
         downloadJob?.cancel()
+        // Coroutine cancel alone does not abort OkHttp's blocking read; cancel the call too.
+        activeCall?.cancel()
         downloadJob = null
         runCatching { ModelDownloadService.stop(appContext) }
     }
@@ -698,5 +786,7 @@ class OnDeviceModelManager private constructor(context: Context) {
         private const val KEY_PREFERRED_BACKEND = "preferred_backend"
         private const val KEY_CUSTOM_IMPORTED_PATH = "custom_imported_path"
         private const val KEY_BUNDLED_MODEL_NAME = "bundled_model_name"
+        private const val MAX_DOWNLOAD_RETRIES = 3
+        private const val RETRY_BASE_DELAY_MS = 3_000L
     }
 }
