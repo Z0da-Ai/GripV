@@ -81,7 +81,7 @@ private fun GripAppRoot() {
                     repository = GripFirestoreRepository(appCtx),
                     tokenStore = LocalModelTokenStore(appCtx),
                     patternMemory = BehavioralPatternMemoryStore(appCtx),
-                    onDeviceModelManager = OnDeviceModelManager(appCtx),
+                    onDeviceModelManager = OnDeviceModelManager.getInstance(appCtx),
                     onBackgroundScheduleChanged = { enabled ->
                         GripProactiveBackgroundWorker.syncSchedule(appCtx, enabled)
                     }
