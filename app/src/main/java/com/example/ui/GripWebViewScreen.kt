@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -135,6 +136,13 @@ fun GripWebViewScreen(
         if (req != null) {
             if (granted) req.grant(req.resources) else req.deny()
         }
+    }
+
+    // Runtime POST_NOTIFICATIONS request (Android 13+) before starting the model download foreground service
+    val downloadNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.downloadOnDeviceModel()
     }
 
     // Zero-permission SAF file picker for Academic Chunker & Memory Vault uploads
@@ -453,7 +461,18 @@ fun GripWebViewScreen(
             onDeviceModelState = onDeviceModelState,
             onSelectOnDeviceModel = { id -> viewModel.selectOnDeviceModel(id) },
             onSelectOnDeviceBackend = { backend -> viewModel.setOnDeviceBackend(backend) },
-            onDownloadOnDeviceModel = { viewModel.downloadOnDeviceModel() },
+            onDownloadOnDeviceModel = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    downloadNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.downloadOnDeviceModel()
+                }
+            },
             onCancelOnDeviceDownload = { viewModel.cancelOnDeviceDownload() },
             onImportOnDeviceModel = { onDeviceModelPickerLauncher.launch(arrayOf("*/*")) },
             onLoadOnDeviceModel = { viewModel.loadOnDeviceModel() },
