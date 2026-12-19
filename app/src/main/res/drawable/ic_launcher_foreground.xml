@@ -1,8 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_grip_launcher_fg_1797610377686"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Official Grip Max geometric G monogram centered inside 66dp safe zone -->
+    <path
+        android:pathData="M 75.50,54.00 A 21.50,21.50 0 1,1 69.98,39.61"
+        android:strokeWidth="4.6"
+        android:strokeColor="#F4F4F5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M 54.00,54.00 L 75.50,54.00"
+        android:strokeWidth="4.6"
+        android:strokeColor="#F4F4F5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M 54.00,50.20 A 3.80,3.80 0 1,0 54.00,57.80 A 3.80,3.80 0 1,0 54.00,50.20 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

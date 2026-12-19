@@ -1,5 +1,6 @@
 package com.example.gripai
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.StatFs
@@ -201,7 +202,8 @@ class OnDeviceModelManager private constructor(context: Context) {
                         }
                     )
                 }
-                loadSelectedModel()
+                // Keep engine lazy-loaded on launch to avoid cold-start OOM / native GPU crashes.
+                // It initializes on demand when the user sends a message or taps Load.
                 return@launch
             }
 
@@ -211,6 +213,14 @@ class OnDeviceModelManager private constructor(context: Context) {
             val partFile = File(modelsDir, "$bundledName.part")
             _state.update { it.copy(status = OnDeviceModelStatus.Importing) }
             try {
+                val assetSizeBytes = runCatching {
+                    appContext.assets.openFd("$BUNDLED_MODELS_ASSET_DIR/$bundledName").use { it.length }
+                }.getOrDefault(-1L)
+                val availableBytes = runCatching { StatFs(modelsDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+                if (assetSizeBytes > 0L && availableBytes < assetSizeBytes + 64L * 1024L * 1024L) {
+                    throw IOException("مساحة التخزين غير كافية لاستخراج النموذج المدمج")
+                }
+
                 appContext.assets.open("$BUNDLED_MODELS_ASSET_DIR/$bundledName").use { input ->
                     FileOutputStream(partFile).use { output ->
                         input.copyTo(output, bufferSize = 64 * 1024)
@@ -238,16 +248,15 @@ class OnDeviceModelManager private constructor(context: Context) {
                         status = OnDeviceModelStatus.InstalledIdle
                     )
                 }
-                Log.i(TAG, "Auto-provisioned bundled install-time model: $bundledName")
-                loadSelectedModel()
+                Log.i(TAG, "Auto-provisioned bundled install-time model (lazy-ready): $bundledName")
             } catch (e: CancellationException) {
                 partFile.delete()
                 throw e
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 partFile.delete()
-                Log.e(TAG, "Failed extracting bundled install-time model $bundledName", e)
+                Log.e(TAG, "Failed extracting bundled install-time model $bundledName", t)
                 _state.update {
-                    it.copy(status = OnDeviceModelStatus.Error(e.localizedMessage ?: "تعذر تجهيز النموذج المدمج"))
+                    it.copy(status = OnDeviceModelStatus.Error(t.localizedMessage ?: "تعذر تجهيز النموذج المدمج"))
                 }
             }
         }
@@ -669,6 +678,11 @@ class OnDeviceModelManager private constructor(context: Context) {
                         buffer.append(chunk.toString())
                     }
                     buffer.toString()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Log.w(TAG, "LiteRT-LM inference failed; falling back to local behavioral engine", t)
+                    throw IllegalStateException(t.localizedMessage ?: "On-device inference error", t)
                 } finally {
                     isGenerating = false
                     activeConversation = null
@@ -701,21 +715,51 @@ class OnDeviceModelManager private constructor(context: Context) {
 
         _state.update { it.copy(status = OnDeviceModelStatus.LoadingEngine) }
 
-        val backendOrder = if (preferGpu) {
-            listOf("GPU" to Backend.GPU(), "CPU" to Backend.CPU())
-        } else {
-            listOf("CPU" to Backend.CPU())
+        // Check device RAM headroom before asking native LiteRT-LM to map the model
+        val memInfo = ActivityManager.MemoryInfo()
+        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        activityManager?.getMemoryInfo(memInfo)
+        val availMb = memInfo.availMem / (1024L * 1024L)
+        if (activityManager != null && availMb < 450L) {
+            val msg = "الذاكرة المتاحة منخفضة (${availMb} ميجابايت) — أغلق التطبيقات الأخرى لتشغيل النموذج المحلي."
+            Log.w(TAG, "Skipping LiteRT-LM init due to low available RAM: ${availMb}MB")
+            _state.update { it.copy(activeBackend = null, status = OnDeviceModelStatus.Error(msg)) }
+            return null
         }
 
-        var lastError: Exception? = null
-        for ((label, backend) in backendOrder) {
+        // Persistent crash guard: if GPU previously triggered a hard native SIGSEGV during init,
+        // skip GPU automatically and prefer CPU so the app never crash-loops.
+        val previousInterruptedBackend = prefs.getString(KEY_ENGINE_INIT_IN_PROGRESS, null)
+        val gpuBlacklisted = prefs.getBoolean(KEY_GPU_INIT_FAILED, false) || previousInterruptedBackend == "GPU"
+        if (previousInterruptedBackend == "GPU") {
+            prefs.edit().putBoolean(KEY_GPU_INIT_FAILED, true).remove(KEY_ENGINE_INIT_IN_PROGRESS).commit()
+            Log.w(TAG, "Previous GPU init crashed natively; switching to CPU automatically.")
+        } else if (previousInterruptedBackend == "CPU") {
+            prefs.edit().remove(KEY_ENGINE_INIT_IN_PROGRESS).commit()
+            val msg = "تعذر تشغيل النموذج المحلي بأمان على هذا الجهاز — يستمر التطبيق بالمحرك السلوكي المحلي."
+            _state.update { it.copy(activeBackend = null, status = OnDeviceModelStatus.Error(msg)) }
+            return null
+        }
+
+        val backendOrder = if (preferGpu && !gpuBlacklisted) {
+            listOf("GPU" to { Backend.GPU() }, "CPU" to { Backend.CPU() })
+        } else {
+            listOf("CPU" to { Backend.CPU() })
+        }
+
+        var lastError: Throwable? = null
+        for ((label, backendFactory) in backendOrder) {
             try {
+                // Synchronous commit so a hard native SIGSEGV leaves a detectable breadcrumb for next launch.
+                prefs.edit().putString(KEY_ENGINE_INIT_IN_PROGRESS, label).commit()
+                val backend = backendFactory()
                 val config = EngineConfig(
                     modelPath = modelPath,
                     backend = backend,
                     cacheDir = appContext.cacheDir.path
                 )
                 val initialized = Engine(config).also { it.initialize() }
+                prefs.edit().remove(KEY_ENGINE_INIT_IN_PROGRESS).commit()
                 engine = initialized
                 loadedModelPath = modelPath
                 _state.update {
@@ -727,10 +771,15 @@ class OnDeviceModelManager private constructor(context: Context) {
                 Log.i(TAG, "LiteRT-LM engine initialized on $label for $modelPath")
                 return initialized
             } catch (e: CancellationException) {
+                prefs.edit().remove(KEY_ENGINE_INIT_IN_PROGRESS).commit()
                 throw e
-            } catch (e: Exception) {
-                lastError = e
-                Log.w(TAG, "LiteRT-LM init failed on $label; trying next backend if available", e)
+            } catch (t: Throwable) {
+                prefs.edit().remove(KEY_ENGINE_INIT_IN_PROGRESS).commit()
+                if (label == "GPU") {
+                    prefs.edit().putBoolean(KEY_GPU_INIT_FAILED, true).commit()
+                }
+                lastError = t
+                Log.w(TAG, "LiteRT-LM init failed on $label; trying next backend if available", t)
             }
         }
 
@@ -806,6 +855,8 @@ class OnDeviceModelManager private constructor(context: Context) {
         private const val KEY_PREFERRED_BACKEND = "preferred_backend"
         private const val KEY_CUSTOM_IMPORTED_PATH = "custom_imported_path"
         private const val KEY_BUNDLED_MODEL_NAME = "bundled_model_name"
+        private const val KEY_ENGINE_INIT_IN_PROGRESS = "engine_init_in_progress"
+        private const val KEY_GPU_INIT_FAILED = "gpu_init_failed"
         private const val MAX_DOWNLOAD_RETRIES = 3
         private const val RETRY_BASE_DELAY_MS = 3_000L
     }

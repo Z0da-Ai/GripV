@@ -22,7 +22,7 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Grip MAX"
+rootProject.name = "Grip Max"
 
 include(":app")
 include(":grip_model_pack")
